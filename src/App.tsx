@@ -5,13 +5,11 @@ import {
   Sun,
   Moon,
   Download,
-  ShieldCheck,
   Search,
   ArrowUp,
   ArrowDown,
   AlertTriangle,
   History,
-  FileDiff,
 } from 'lucide-react';
 import { documentRegistry } from './core/registry';
 import { registerBuiltInAdapters } from './core/parsers';
@@ -293,8 +291,7 @@ export const App: React.FC = () => {
   );
 
   const editionDateLabel = useMemo(() => {
-    return new Date().toLocaleDateString('en-US', {
-      weekday: 'long',
+    return new Date().toLocaleDateString('ja-JP', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -303,24 +300,17 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {/* Traditional Broadsheet Masthead */}
+      {/* Broadsheet Masthead */}
       <header className="masthead">
         <div className="masthead-inner">
           <div className="masthead-dateline">
-            <span>LOCAL ARCHIVE EDITION &nbsp;·&nbsp; NO. 1 &nbsp;·&nbsp; WORD (.DOCX)</span>
             <span>{editionDateLabel}</span>
-            <span className="local-badge">
-              <ShieldCheck size={12} />
-              完全ローカル処理
-            </span>
+            <span>Word (.docx) 差分比較 · 外部送信なし</span>
           </div>
 
           <div className="masthead-banner">
             <div className="brand">
-              <div className="brand-title">document-diff-hikaku</div>
-              <div className="brand-subtitle">
-                <span>The Comparative Document Ledger — GitHub風 Word 差分ビューア</span>
-              </div>
+              <h1 className="brand-title">document-diff-hikaku</h1>
             </div>
 
             <div className="topbar-actions">
@@ -331,7 +321,7 @@ export const App: React.FC = () => {
                   onClick={() => setViewMode('split')}
                 >
                   <Columns2 size={14} />
-                  Split (左右並列)
+                  左右並列
                 </button>
                 <button
                   type="button"
@@ -339,7 +329,7 @@ export const App: React.FC = () => {
                   onClick={() => setViewMode('unified')}
                 >
                   <AlignJustify size={14} />
-                  Unified (統合)
+                  統合
                 </button>
               </div>
 
@@ -348,17 +338,17 @@ export const App: React.FC = () => {
                 className="btn btn-primary"
                 disabled={!diffResult}
                 onClick={handleExportHtml}
-                title="現在の差分結果を単一HTMLファイルとして保存"
+                title="差分結果をHTMLで保存"
               >
                 <Download size={14} />
-                HTMLエクスポート
+                HTML保存
               </button>
 
               <button
                 type="button"
                 className="btn"
                 onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-                title="紙面ライト / 書斎ダーク テーマ切替"
+                title="テーマ切替"
               >
                 {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
               </button>
@@ -397,188 +387,151 @@ export const App: React.FC = () => {
 
         {anyTrackChanges && (
           <div className="banner banner-warn">
-            <History size={16} style={{ flexShrink: 0, marginTop: 2, color: 'var(--mod-text)' }} />
+            <History size={15} style={{ flexShrink: 0, marginTop: 2, color: 'var(--mod-text)' }} />
             <div>
-              <strong>未承諾のWord変更履歴（Track Changes）を検出しました。</strong>
-              現在は{' '}
-              <strong>
-                {trackChangesMode === 'current'
-                  ? '「現在の表示状態（履歴を反映して比較）」'
-                  : trackChangesMode === 'original'
-                    ? '「変更履歴の適用前（元テキストで比較）」'
-                    : '「マークアップ表示（[+挿入+] / [-削除-]）」'}
-              </strong>{' '}
-              モードで比較しています。Word上で承諾しなくても作業中の実差分をそのまま確認できます。
+              未承諾の変更履歴を検出しました（
+              {trackChangesMode === 'current'
+                ? '反映後の状態で比較中'
+                : trackChangesMode === 'original'
+                  ? '適用前の状態で比較中'
+                  : '履歴記号付きで比較中'}
+              ）。
             </div>
           </div>
         )}
 
-        {/* Options Toolbar */}
-        <div className="options-bar">
-          <div className="options-group">
-            <label className="opt-field">
-              <span>変更履歴の扱い:</span>
-              <select
-                className="opt-select"
-                value={trackChangesMode}
-                onChange={(e) => setTrackChangesMode(e.target.value as TrackChangesMode)}
-              >
-                <option value="current">現在の表示状態（推奨）</option>
-                <option value="original">変更履歴適用前</option>
-                <option value="markup">履歴マークアップ表示</option>
-              </select>
-            </label>
+        {/* Options Toolbar — shown when files are loaded */}
+        {(oldSlot || newSlot) && (
+          <div className="options-bar">
+            <div className="options-group">
+              <label className="opt-field">
+                <span>変更履歴:</span>
+                <select
+                  className="opt-select"
+                  value={trackChangesMode}
+                  onChange={(e) => setTrackChangesMode(e.target.value as TrackChangesMode)}
+                >
+                  <option value="current">反映後（推奨）</option>
+                  <option value="original">適用前</option>
+                  <option value="markup">記号表示</option>
+                </select>
+              </label>
 
-            <label className="opt-field">
-              <span>ハイライト粒度:</span>
-              <select
-                className="opt-select"
-                value={granularity}
-                onChange={(e) => setGranularity(e.target.value as DiffGranularity)}
-              >
-                <option value="word">単語単位（日本語対応）</option>
-                <option value="char">文字単位</option>
-              </select>
-            </label>
+              <label className="opt-field">
+                <span>粒度:</span>
+                <select
+                  className="opt-select"
+                  value={granularity}
+                  onChange={(e) => setGranularity(e.target.value as DiffGranularity)}
+                >
+                  <option value="word">単語</option>
+                  <option value="char">文字</option>
+                </select>
+              </label>
 
-            <label className="opt-field">
-              <span>前後コンテキスト:</span>
-              <select
-                className="opt-select"
-                value={contextLines}
-                onChange={(e) => setContextLines(Number(e.target.value))}
-              >
-                <option value={3}>前後 3 行</option>
-                <option value={5}>前後 5 行</option>
-                <option value={-1}>すべて表示</option>
-              </select>
-            </label>
+              <label className="opt-field">
+                <span>表示:</span>
+                <select
+                  className="opt-select"
+                  value={contextLines}
+                  onChange={(e) => setContextLines(Number(e.target.value))}
+                >
+                  <option value={3}>前後 3 行</option>
+                  <option value={5}>前後 5 行</option>
+                  <option value={-1}>全行</option>
+                </select>
+              </label>
 
-            <label className="opt-checkbox">
-              <input
-                type="checkbox"
-                checked={ignoreWhitespace}
-                onChange={(e) => setIgnoreWhitespace(e.target.checked)}
-              />
-              空白の違いを無視
-            </label>
+              <label className="opt-checkbox">
+                <input
+                  type="checkbox"
+                  checked={ignoreWhitespace}
+                  onChange={(e) => setIgnoreWhitespace(e.target.checked)}
+                />
+                空白無視
+              </label>
 
-            <label className="opt-checkbox">
-              <input
-                type="checkbox"
-                checked={onlyChangedSections}
-                onChange={(e) => setOnlyChangedSections(e.target.checked)}
-              />
-              変更セクションのみ
-            </label>
-          </div>
-
-          <div className="options-group">
-            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-              <Search
-                size={13}
-                style={{
-                  position: 'absolute',
-                  left: 8,
-                  color: 'var(--text-secondary)',
-                  pointerEvents: 'none',
-                }}
-              />
-              <input
-                type="search"
-                className="opt-input"
-                placeholder="差分内を検索..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ paddingLeft: 26, width: 180 }}
-              />
+              <label className="opt-checkbox">
+                <input
+                  type="checkbox"
+                  checked={onlyChangedSections}
+                  onChange={(e) => setOnlyChangedSections(e.target.checked)}
+                />
+                変更のみ
+              </label>
             </div>
 
-            {diffResult && (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={changeKeys.length === 0}
-                  onClick={() => jumpToChange('prev')}
-                  title="前の変更へ移動"
-                >
-                  <ArrowUp size={13} />
-                </button>
-                <span
+            <div className="options-group">
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                <Search
+                  size={13}
                   style={{
-                    fontSize: 11.5,
+                    position: 'absolute',
+                    left: 8,
                     color: 'var(--text-secondary)',
-                    minWidth: 52,
-                    textAlign: 'center',
-                    fontFamily: 'ui-monospace, monospace',
+                    pointerEvents: 'none',
                   }}
-                >
-                  {changeKeys.length === 0
-                    ? '0 / 0'
-                    : `${activeChangeIdx >= 0 ? activeChangeIdx + 1 : 0} / ${changeKeys.length}`}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={changeKeys.length === 0}
-                  onClick={() => jumpToChange('next')}
-                  title="次の変更へ移動"
-                >
-                  <ArrowDown size={13} />
-                </button>
+                />
+                <input
+                  type="search"
+                  className="opt-input"
+                  placeholder="検索..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ paddingLeft: 26, width: 160 }}
+                />
               </div>
-            )}
+
+              {diffResult && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={changeKeys.length === 0}
+                    onClick={() => jumpToChange('prev')}
+                    title="前の変更へ"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--text-secondary)',
+                      minWidth: 48,
+                      textAlign: 'center',
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                  >
+                    {changeKeys.length === 0
+                      ? '0 / 0'
+                      : `${activeChangeIdx >= 0 ? activeChangeIdx + 1 : 0} / ${changeKeys.length}`}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={changeKeys.length === 0}
+                    onClick={() => jumpToChange('next')}
+                    title="次の変更へ"
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Parsing indicator */}
         {parsing && (
-          <div className="banner">ファイルを解析しています...</div>
+          <div className="banner">解析中...</div>
         )}
 
-        {/* Diff View or Empty State */}
+        {/* Diff View or Quiet Empty State */}
         {!diffResult ? (
           <div className="empty-state">
-            <FileDiff size={42} style={{ color: 'var(--accent-bg)' }} />
-            <h2>2つの Word (.docx) ファイルを比較しましょう</h2>
-            <p>
-              上のエリアに比較元・比較先の <code>.docx</code> ファイルをドラッグ＆ドロップすると、
-              GitHub の Pull Request のように変更箇所を分かりやすく表示します。
-              Word の変更履歴を「承諾」しなくても作業途中の差分をすぐ確認できます。
+            <p className="empty-note">
+              2つの Word (<code>.docx</code>) を選択すると差分が表示されます。
             </p>
-            <button type="button" className="btn btn-primary" onClick={handleLoadSample}>
-              サンプルWord文書で差分を体験する
-            </button>
-
-            <div className="feature-grid">
-              <div className="feature-card">
-                <strong>Word未承諾の変更履歴に対応</strong>
-                <span>
-                  編集途中の <code>w:ins</code> / <code>w:del</code> を自動判定し、
-                  承諾前の状態でも意図通りの差分を確認できます。
-                </span>
-              </div>
-              <div className="feature-card">
-                <strong>日本語に強いインラインハイライト</strong>
-                <span>
-                  <code>Intl.Segmenter</code> による日本語単語単位・文字単位ハイライトで、
-                  数文字の修正も一目で分かります。
-                </span>
-              </div>
-              <div className="feature-card">
-                <strong>表・ヘッダー・コメント・脚注も網羅</strong>
-                <span>
-                  本文だけでなく、表のセル単位差分やヘッダー/フッター、レビューコメント、脚注まで漏れなく比較。
-                </span>
-              </div>
-              <div className="feature-card">
-                <strong>完全オフライン＆HTML出力</strong>
-                <span>
-                  ファイルはブラウザ内のみで処理され外部送信ゼロ。差分結果は単一HTMLでそのまま共有できます。
-                </span>
-              </div>
-            </div>
           </div>
         ) : (
           <>
@@ -672,7 +625,7 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="app-footer">
-        document-diff-hikaku — ブラウザ完結型 Office 差分ビューア（現在: Word .docx 対応 / Excel・PowerPoint 拡張対応アーキテクチャ）
+        document-diff-hikaku
       </footer>
     </div>
   );

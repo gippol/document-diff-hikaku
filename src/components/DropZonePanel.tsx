@@ -117,7 +117,7 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
         />
 
         <div className="dropzone-label">
-          <span>{isOld ? '比較元 — Before (旧ファイル)' : '比較先 — After (新ファイル)'}</span>
+          <span>{isOld ? '旧ファイル (Before)' : '新ファイル (After)'}</span>
           {slot && (
             <button
               type="button"
@@ -135,12 +135,8 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
 
         {!slot ? (
           <div className="dropzone-placeholder">
-            <Upload size={18} />
-            <span>
-              <strong>.docx</strong> をドラッグ＆ドロップ、またはクリックして選択
-              <br />
-              <span style={{ fontSize: 11.5 }}>（2ファイル同時ドロップもOK）</span>
-            </span>
+            <Upload size={16} />
+            <span>.docx をドロップ、または選択</span>
           </div>
         ) : (
           <div>
@@ -152,7 +148,7 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
             </div>
             <div className="dropzone-meta">
               <span>{formatSize(slot.buffer.byteLength)}</span>
-              {slot.doc?.metadata.author && <span>作成者: {slot.doc.metadata.author}</span>}
+              {slot.doc?.metadata.author && <span>{slot.doc.metadata.author}</span>}
               {slot.doc?.metadata.hasTrackChanges && (
                 <span
                   style={{
@@ -164,7 +160,7 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
                   }}
                 >
                   <History size={12} />
-                  未承諾の変更履歴あり (挿入 {slot.doc.metadata.trackChangesCount.insertions} / 削除{' '}
+                  履歴あり (+{slot.doc.metadata.trackChangesCount.insertions}/-
                   {slot.doc.metadata.trackChangesCount.deletions})
                 </span>
               )}
@@ -196,12 +192,10 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
       </div>
 
       <div className="dropzone-footer">
-        <span>
-          対応形式: <strong>Word (.docx)</strong> — 本文・見出し・箇条書き・表・ヘッダー/フッター・コメント・脚注を比較
-        </span>
+        <span style={{ fontSize: 11.5 }}>2ファイル同時ドロップ可</span>
         <button type="button" className="btn btn-sm" onClick={onLoadSample}>
           <Sparkles size={13} />
-          サンプルWordで試す
+          サンプルで試す
         </button>
       </div>
     </div>

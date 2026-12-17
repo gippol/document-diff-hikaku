@@ -176,10 +176,11 @@ input {
 
 .brand-title {
   font-family: var(--font-serif);
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.1;
+  margin: 0;
   color: var(--ink-strong);
 }
 
@@ -1058,77 +1059,22 @@ mark.search-hit {
   border-radius: 1px;
 }
 
-/* Empty State — Front-Page Editorial Lead */
+/* Quiet Empty State */
 .empty-state {
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-top: 3px double var(--ink-strong);
   border-radius: 0;
-  padding: 44px 28px 36px;
+  padding: 56px 24px;
   text-align: center;
   margin-top: 8px;
 }
 
-.empty-state h2 {
+.empty-note {
+  margin: 0;
   font-family: var(--font-serif);
-  margin: 14px 0 8px;
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: var(--ink-strong);
-}
-
-.empty-state p {
-  margin: 0 auto 22px;
-  max-width: 600px;
   color: var(--text-secondary);
-  font-size: 13.5px;
-  line-height: 1.75;
-}
-
-.feature-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 0;
-  max-width: 960px;
-  margin: 30px auto 0;
-  text-align: left;
-  border-top: 1px solid var(--ink-strong);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.feature-card {
-  background: transparent;
-  padding: 16px 18px;
-  border-right: 1px solid var(--border-muted);
-}
-
-.feature-card:last-child {
-  border-right: none;
-}
-
-@media (max-width: 720px) {
-  .feature-card {
-    border-right: none;
-    border-bottom: 1px solid var(--border-muted);
-  }
-  .feature-card:last-child {
-    border-bottom: none;
-  }
-}
-
-.feature-card strong {
-  font-family: var(--font-serif);
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13.5px;
-  color: var(--ink-strong);
-}
-
-.feature-card span {
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.65;
+  font-size: 14px;
+  letter-spacing: 0.02em;
 }
 
 .app-footer {
