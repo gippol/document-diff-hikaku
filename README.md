@@ -1,4 +1,4 @@
-このアプリは実験中です。生成AI使用しています。
+このアプリは実験中です。生成AIを使用しています。
 
 # document-diff-hikaku — GitHub風 Word 差分ビューア
 
