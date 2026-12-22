@@ -1,5 +1,16 @@
 import type { DocumentAdapter, NormalizedDocument, ParseOptions, SupportedFormat } from './types';
 
+export const MAX_INPUT_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+
+function assertFileSizeWithinLimit(byteLength: number, fileName: string): void {
+  if (byteLength > MAX_INPUT_FILE_BYTES) {
+    const limitMb = Math.round(MAX_INPUT_FILE_BYTES / (1024 * 1024));
+    throw new Error(
+      `"${fileName}" のファイルサイズが上限 (${limitMb} MB) を超えています。`
+    );
+  }
+}
+
 class DocumentRegistry {
   private adapters = new Map<SupportedFormat, DocumentAdapter>();
 
@@ -37,7 +48,9 @@ class DocumentRegistry {
         `未対応のファイル形式です: "${file.name}"（現在対応している形式: ${supported}）`
       );
     }
+    assertFileSizeWithinLimit(file.size, file.name);
     const buffer = await file.arrayBuffer();
+    assertFileSizeWithinLimit(buffer.byteLength, file.name);
     return adapter.parse(buffer, file.name, options);
   }
 
@@ -53,6 +66,7 @@ class DocumentRegistry {
         `未対応のファイル形式です: "${fileName}"（現在対応している形式: ${supported}）`
       );
     }
+    assertFileSizeWithinLimit(buffer.byteLength, fileName);
     return adapter.parse(buffer, fileName, options);
   }
 }

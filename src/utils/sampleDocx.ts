@@ -3,6 +3,15 @@ import JSZip from 'jszip';
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 function buildMinimalDocxParts(parts: {
   bodyXml: string;
   headerXml?: string;
@@ -116,8 +125,8 @@ function buildMinimalDocxParts(parts: {
     'docProps/core.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">
-  <dc:title>${parts.title ?? 'サンプル文書'}</dc:title>
-  <dc:creator>${parts.author ?? '山田 太郎'}</dc:creator>
+  <dc:title>${escapeXml(parts.title ?? 'サンプル文書')}</dc:title>
+  <dc:creator>${escapeXml(parts.author ?? '山田 太郎')}</dc:creator>
 </cp:coreProperties>`
   );
 

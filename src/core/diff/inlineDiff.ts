@@ -1,6 +1,10 @@
 import { diffArrays } from 'diff';
 import type { DiffGranularity, InlineToken } from '../types';
 
+const MAX_INLINE_DIFF_TOKENS = 4_000;
+const MAX_INLINE_EDIT_LENGTH = 2_000;
+const MAX_SIMILARITY_CHARS = 2_000;
+
 const wordSegmenter =
   typeof Intl !== 'undefined' && 'Segmenter' in Intl
     ? new Intl.Segmenter('ja', { granularity: 'word' })
@@ -47,6 +51,48 @@ export interface InlineDiffResult {
   similarity: number;
 }
 
+function fallbackPrefixSuffixDiff(oldText: string, newText: string): InlineDiffResult {
+  let prefix = 0;
+  const minLen = Math.min(oldText.length, newText.length);
+  while (prefix < minLen && oldText.charCodeAt(prefix) === newText.charCodeAt(prefix)) {
+    prefix += 1;
+  }
+
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    oldText.charCodeAt(oldText.length - 1 - suffix) ===
+      newText.charCodeAt(newText.length - 1 - suffix)
+  ) {
+    suffix += 1;
+  }
+
+  const oldTokens: InlineToken[] = [];
+  const newTokens: InlineToken[] = [];
+
+  if (prefix > 0) {
+    const p = oldText.slice(0, prefix);
+    oldTokens.push({ text: p, type: 'equal' });
+    newTokens.push({ text: p, type: 'equal' });
+  }
+  const oldMid = oldText.slice(prefix, oldText.length - suffix);
+  const newMid = newText.slice(prefix, newText.length - suffix);
+  if (oldMid) oldTokens.push({ text: oldMid, type: 'removed' });
+  if (newMid) newTokens.push({ text: newMid, type: 'added' });
+  if (suffix > 0) {
+    const s = oldText.slice(oldText.length - suffix);
+    oldTokens.push({ text: s, type: 'equal' });
+    newTokens.push({ text: s, type: 'equal' });
+  }
+
+  const denom = Math.max(oldText.length, newText.length, 1);
+  return {
+    oldTokens: mergeAdjacentTokens(oldTokens),
+    newTokens: mergeAdjacentTokens(newTokens),
+    similarity: (prefix + suffix) / denom,
+  };
+}
+
 export function computeInlineDiff(
   oldText: string,
   newText: string,
@@ -58,8 +104,17 @@ export function computeInlineDiff(
     return { oldTokens: token, newTokens: token, similarity: 1 };
   }
 
+  // Guard against algorithmic complexity DoS on extremely long paragraphs
+  if (oldText.length + newText.length > MAX_INLINE_DIFF_TOKENS * 8) {
+    return fallbackPrefixSuffixDiff(oldText, newText);
+  }
+
   const oldParts = tokenizeText(oldText, granularity);
   const newParts = tokenizeText(newText, granularity);
+
+  if (oldParts.length + newParts.length > MAX_INLINE_DIFF_TOKENS) {
+    return fallbackPrefixSuffixDiff(oldText, newText);
+  }
 
   const isWhitespaceOnly = (s: string) => /^[\s\u3000]+$/.test(s);
 
@@ -67,7 +122,14 @@ export function computeInlineDiff(
     ? (a: string, b: string) => a.replace(/[\s\u3000]+/g, '') === b.replace(/[\s\u3000]+/g, '')
     : undefined;
 
-  const changes = diffArrays(oldParts, newParts, comparator ? { comparator } : undefined);
+  const changes = diffArrays(oldParts, newParts, {
+    ...(comparator ? { comparator } : {}),
+    maxEditLength: MAX_INLINE_EDIT_LENGTH,
+  });
+
+  if (!changes) {
+    return fallbackPrefixSuffixDiff(oldText, newText);
+  }
 
   const oldTokens: InlineToken[] = [];
   const newTokens: InlineToken[] = [];
@@ -117,9 +179,11 @@ export function computeInlineDiff(
 /**
  * Fast similarity estimator using character bigrams (Dice coefficient) for pairing modified lines/rows.
  */
-export function estimateSimilarity(a: string, b: string): number {
-  if (a === b) return 1;
-  if (!a || !b) return 0;
+export function estimateSimilarity(rawA: string, rawB: string): number {
+  if (rawA === rawB) return 1;
+  if (!rawA || !rawB) return 0;
+  const a = rawA.length > MAX_SIMILARITY_CHARS ? rawA.slice(0, MAX_SIMILARITY_CHARS) : rawA;
+  const b = rawB.length > MAX_SIMILARITY_CHARS ? rawB.slice(0, MAX_SIMILARITY_CHARS) : rawB;
   if (a.length < 2 || b.length < 2) {
     return a === b ? 1 : 0;
   }

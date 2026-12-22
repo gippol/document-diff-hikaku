@@ -11,7 +11,7 @@ import {
   AlertTriangle,
   History,
 } from 'lucide-react';
-import { documentRegistry } from './core/registry';
+import { documentRegistry, MAX_INPUT_FILE_BYTES } from './core/registry';
 import { registerBuiltInAdapters } from './core/parsers';
 import { diffDocuments } from './core/diff/diffEngine';
 import { exportDiffToHtml } from './core/export/htmlExporter';
@@ -27,6 +27,32 @@ import { SectionDiffCard, getSectionIcon } from './components/SectionDiffCard';
 import { generateSampleDocxFiles } from './utils/sampleDocx';
 
 registerBuiltInAdapters();
+
+function sanitizeDownloadBaseName(fileName: string): string {
+  const withoutExt = fileName.replace(/\.[^.]+$/, '');
+  // Strip control characters, BiDi overrides (e.g. U+202E), path separators, and reserved filename chars
+  const cleaned = withoutExt
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 80);
+  return cleaned || 'document';
+}
+
+function escapeCssAttrValue(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, '\\$&');
+}
+
+function assertUploadFileSize(file: File): void {
+  if (file.size > MAX_INPUT_FILE_BYTES) {
+    const limitMb = Math.round(MAX_INPUT_FILE_BYTES / (1024 * 1024));
+    throw new Error(`"${file.name}" のファイルサイズが上限 (${limitMb} MB) を超えています。`);
+  }
+}
 
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -103,6 +129,7 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     setParsing(true);
     try {
+      assertUploadFileSize(file);
       const buffer = await file.arrayBuffer();
       const doc: NormalizedDocument = await documentRegistry.parseBuffer(buffer, file.name, {
         trackChangesMode,
@@ -127,6 +154,8 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     setParsing(true);
     try {
+      assertUploadFileSize(oldFile);
+      assertUploadFileSize(newFile);
       const [oldBuf, newBuf] = await Promise.all([oldFile.arrayBuffer(), newFile.arrayBuffer()]);
       const [oldDoc, newDoc] = await Promise.all([
         documentRegistry.parseBuffer(oldBuf, oldFile.name, { trackChangesMode }),
@@ -251,7 +280,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!activeChangeKey) return;
     const rafId = requestAnimationFrame(() => {
-      const el = document.querySelector(`[data-change-key="${CSS.escape(activeChangeKey)}"]`);
+      const el = document.querySelector(
+        `[data-change-key="${escapeCssAttrValue(activeChangeKey)}"]`
+      );
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -276,14 +307,15 @@ export const App: React.FC = () => {
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const baseOld = diffResult.oldDoc.fileName.replace(/\.[^.]+$/, '');
-    const baseNew = diffResult.newDoc.fileName.replace(/\.[^.]+$/, '');
+    const baseOld = sanitizeDownloadBaseName(diffResult.oldDoc.fileName);
+    const baseNew = sanitizeDownloadBaseName(diffResult.newDoc.fileName);
     a.href = url;
     a.download = `diff_${baseOld}_vs_${baseNew}.html`;
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const anyTrackChanges = Boolean(
@@ -476,6 +508,7 @@ export const App: React.FC = () => {
                   type="search"
                   className="opt-input"
                   placeholder="検索..."
+                  maxLength={200}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   style={{ paddingLeft: 26, width: 160 }}

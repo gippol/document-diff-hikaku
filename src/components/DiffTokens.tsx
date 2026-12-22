@@ -1,9 +1,12 @@
 import React from 'react';
 import type { InlineToken, TextLineInfo } from '../core/types';
 
+const MAX_SEARCH_QUERY_LENGTH = 200;
+
 function highlightSearch(text: string, query: string): React.ReactNode {
-  if (!query.trim()) return text;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const trimmed = query.trim().slice(0, MAX_SEARCH_QUERY_LENGTH);
+  if (!trimmed) return text;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regex = new RegExp(`(${escaped})`, 'gi');
   const parts = text.split(regex);
   return parts.map((part, idx) =>

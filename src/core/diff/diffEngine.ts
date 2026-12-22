@@ -1,4 +1,4 @@
-import { diffArrays } from 'diff';
+import { diffArrays, type ArrayChange } from 'diff';
 import type {
   DiffOptions,
   DiffResult,
@@ -15,6 +15,21 @@ import type {
   TextLineInfo,
 } from '../types';
 import { computeInlineDiff, estimateSimilarity } from './inlineDiff';
+
+const MAX_ARRAY_DIFF_EDIT_LENGTH = 4_000;
+
+function safeDiffStringArrays(oldKeys: string[], newKeys: string[]): ArrayChange<string>[] {
+  const result = diffArrays(oldKeys, newKeys, { maxEditLength: MAX_ARRAY_DIFF_EDIT_LENGTH });
+  if (result) return result;
+  const fallback: ArrayChange<string>[] = [];
+  if (oldKeys.length > 0) {
+    fallback.push({ value: oldKeys, count: oldKeys.length, removed: true, added: false });
+  }
+  if (newKeys.length > 0) {
+    fallback.push({ value: newKeys, count: newKeys.length, added: true, removed: false });
+  }
+  return fallback;
+}
 
 function normalizeForCompare(text: string, ignoreWhitespace: boolean): string {
   if (!ignoreWhitespace) return text;
@@ -193,7 +208,7 @@ function diffTableBlocks(
 
   const oldKeys = oTbl.rows.map((r) => tableRowCompareKey(r, options.ignoreWhitespace));
   const newKeys = nTbl.rows.map((r) => tableRowCompareKey(r, options.ignoreWhitespace));
-  const changes = diffArrays(oldKeys, newKeys);
+  const changes = safeDiffStringArrays(oldKeys, newKeys);
 
   const diffRows: DiffTableRow[] = [];
   let oldRowCursor = 0;
@@ -400,7 +415,7 @@ function diffSectionBlocks(
 ): { entries: SectionDiffEntry[]; additions: number; deletions: number } {
   const oldKeys = oldBlocks.map((b) => blockCompareKey(b, options.ignoreWhitespace));
   const newKeys = newBlocks.map((b) => blockCompareKey(b, options.ignoreWhitespace));
-  const changes = diffArrays(oldKeys, newKeys);
+  const changes = safeDiffStringArrays(oldKeys, newKeys);
 
   const entries: SectionDiffEntry[] = [];
   let oldCursor = 0;

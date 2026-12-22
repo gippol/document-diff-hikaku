@@ -29,7 +29,29 @@ export interface TrackChangeCounter {
   deletions: number;
 }
 
+export const MAX_XML_DEPTH = 64;
+export const MAX_COL_SPAN = 100;
+export const MAX_LIST_LEVEL = 8;
+export const MAX_BLOCKS_PER_PART = 50_000;
+export const MAX_TABLE_ROWS = 10_000;
+export const MAX_TABLE_CELLS_PER_ROW = 200;
+const MAX_LVL_TEXT_LENGTH = 64;
+
+const DANGEROUS_XML_DECL_RE = /<!(?:DOCTYPE|ENTITY)\b/i;
+
+function clampInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(parsed)));
+}
+
 export function parseXmlString(xml: string, partName: string): Document {
+  if (DANGEROUS_XML_DECL_RE.test(xml)) {
+    throw new Error(
+      `安全でない XML 宣言 (DOCTYPE / ENTITY) が含まれているため解析を中止しました (${partName})`
+    );
+  }
   const parser = new DOMParser();
   const doc = parser.parseFromString(xml, 'application/xml');
   const parseError = doc.querySelector('parsererror');
@@ -140,14 +162,15 @@ export function parseNumberingXml(xml: string | undefined): NumberingMap {
         if (!abstractNumId) continue;
         const lvlMap = new Map<number, NumberingLevelInfo>();
         for (const lvl of getDirectChildren(el, 'lvl')) {
-          const ilvl = Number(getAttr(lvl, 'ilvl') ?? '0');
+          const ilvl = clampInt(getAttr(lvl, 'ilvl'), 0, 0, MAX_LIST_LEVEL);
           const numFmtEl = findDirectChild(lvl, 'numFmt');
           const lvlTextEl = findDirectChild(lvl, 'lvlText');
           const startEl = findDirectChild(lvl, 'start');
+          const rawLvlText = lvlTextEl ? (getAttr(lvlTextEl, 'val') ?? '•') : '•';
           lvlMap.set(ilvl, {
             numFmt: numFmtEl ? (getAttr(numFmtEl, 'val') ?? 'bullet') : 'bullet',
-            lvlText: lvlTextEl ? (getAttr(lvlTextEl, 'val') ?? '•') : '•',
-            start: startEl ? Number(getAttr(startEl, 'val') ?? '1') || 1 : 1,
+            lvlText: rawLvlText.slice(0, MAX_LVL_TEXT_LENGTH),
+            start: clampInt(startEl ? getAttr(startEl, 'val') : undefined, 1, -1_000_000, 1_000_000),
           });
         }
         abstractMap.set(abstractNumId, lvlMap);
@@ -174,7 +197,10 @@ export function parseNumberingXml(xml: string | undefined): NumberingMap {
 class ListCounterTracker {
   private counters = new Map<string, Map<number, number>>();
 
-  nextMarker(numId: string, ilvl: number, numbering: NumberingMap): string {
+  nextMarker(numId: string, rawIlvl: number, numbering: NumberingMap): string {
+    const ilvl = Number.isFinite(rawIlvl)
+      ? Math.max(0, Math.min(MAX_LIST_LEVEL, Math.trunc(rawIlvl)))
+      : 0;
     const lvlMap = numbering.levels.get(numId);
     const info = lvlMap?.get(ilvl);
     const indent = '  '.repeat(Math.min(ilvl, 6));
@@ -294,7 +320,8 @@ function syncCommentRangeMarkers(el: Element, ctx: TextWalkContext): void {
   }
 }
 
-function walkInlineNodes(node: Node, ctx: TextWalkContext): string {
+function walkInlineNodes(node: Node, ctx: TextWalkContext, depth = 0): string {
+  if (depth > MAX_XML_DEPTH) return '';
   if (node.nodeType !== 1) return '';
   const el = node as Element;
   const tag = el.localName;
@@ -341,7 +368,7 @@ function walkInlineNodes(node: Node, ctx: TextWalkContext): string {
       syncCommentRangeMarkers(el, ctx);
       return '';
     }
-    const inner = walkChildren(el, ctx);
+    const inner = walkChildren(el, ctx, depth + 1);
     if (ctx.options.trackChangesMode === 'markup' && inner.length > 0) {
       return `[+${inner}+]`;
     }
@@ -357,7 +384,7 @@ function walkInlineNodes(node: Node, ctx: TextWalkContext): string {
     }
     const prevDel = ctx.inDeletedContext;
     ctx.inDeletedContext = true;
-    const inner = walkChildren(el, ctx);
+    const inner = walkChildren(el, ctx, depth + 1);
     ctx.inDeletedContext = prevDel;
     if (ctx.options.trackChangesMode === 'markup' && inner.length > 0) {
       return `[-${inner}-]`;
@@ -368,9 +395,9 @@ function walkInlineNodes(node: Node, ctx: TextWalkContext): string {
   // Handle AlternateContent: prefer mc:Choice over mc:Fallback
   if (tag === 'AlternateContent') {
     const choice = findDirectChild(el, 'Choice');
-    if (choice) return walkChildren(choice, ctx);
+    if (choice) return walkChildren(choice, ctx, depth + 1);
     const fallback = findDirectChild(el, 'Fallback');
-    if (fallback) return walkChildren(fallback, ctx);
+    if (fallback) return walkChildren(fallback, ctx, depth + 1);
     return '';
   }
 
@@ -379,10 +406,10 @@ function walkInlineNodes(node: Node, ctx: TextWalkContext): string {
     const lines: string[] = [];
     for (const child of getDirectChildren(el)) {
       if (child.localName === 'p') {
-        const line = walkChildren(child, ctx);
+        const line = walkChildren(child, ctx, depth + 1);
         if (line.length > 0) lines.push(line);
       } else {
-        const chunk = walkInlineNodes(child, ctx);
+        const chunk = walkInlineNodes(child, ctx, depth + 1);
         if (chunk.length > 0) lines.push(chunk);
       }
     }
@@ -431,13 +458,14 @@ function walkInlineNodes(node: Node, ctx: TextWalkContext): string {
   }
 
   // Recurse through containers: w:r, w:hyperlink, w:sdt, w:sdtContent, w:smartTag, w:fldSimple, etc.
-  return walkChildren(el, ctx);
+  return walkChildren(el, ctx, depth + 1);
 }
 
-function walkChildren(el: Element, ctx: TextWalkContext): string {
+function walkChildren(el: Element, ctx: TextWalkContext, depth = 0): string {
+  if (depth > MAX_XML_DEPTH) return '';
   let out = '';
   for (let i = 0; i < el.childNodes.length; i++) {
-    out += walkInlineNodes(el.childNodes[i], ctx);
+    out += walkInlineNodes(el.childNodes[i], ctx, depth + 1);
   }
   return out;
 }
@@ -514,7 +542,7 @@ function parseParagraphElement(
         const ilvlEl = findDirectChild(numPr, 'ilvl');
         const numId = numIdEl ? getAttr(numIdEl, 'val') : undefined;
         if (numId && numId !== '0') {
-          const ilvl = ilvlEl ? Number(getAttr(ilvlEl, 'val') ?? '0') || 0 : 0;
+          const ilvl = clampInt(ilvlEl ? getAttr(ilvlEl, 'val') : undefined, 0, 0, MAX_LIST_LEVEL);
           listLevel = ilvl;
           listMarker = listTracker.nextMarker(numId, ilvl, numbering);
         }
@@ -537,12 +565,17 @@ function parseTableElement(
   tableIndex: number,
   styles: Map<string, StyleInfo>,
   numbering: NumberingMap,
-  ctx: TextWalkContext
+  ctx: TextWalkContext,
+  depth = 0
 ): TableBlock {
+  if (depth > MAX_XML_DEPTH) {
+    return { type: 'table', tableIndex, rows: [] };
+  }
   const rows: TableRow[] = [];
-  const trEls = collectTableRows(tblEl);
+  const trEls = collectTableRows(tblEl, depth);
 
   for (const trEl of trEls) {
+    if (rows.length >= MAX_TABLE_ROWS) break;
     const trPr = findDirectChild(trEl, 'trPr');
     if (trPr) {
       if (findDirectChild(trPr, 'del')) {
@@ -556,22 +589,25 @@ function parseTableElement(
     }
 
     const cells: TableCell[] = [];
-    const tcEls = collectTableCells(trEl);
+    const tcEls = collectTableCells(trEl, depth);
 
     for (const tcEl of tcEls) {
+      if (cells.length >= MAX_TABLE_CELLS_PER_ROW) break;
       const tcPr = findDirectChild(tcEl, 'tcPr');
       let colSpan: number | undefined;
       if (tcPr) {
         const gridSpan = findDirectChild(tcPr, 'gridSpan');
         if (gridSpan) {
           const val = Number(getAttr(gridSpan, 'val'));
-          if (!Number.isNaN(val) && val > 1) colSpan = val;
+          if (Number.isFinite(val) && val > 1) {
+            colSpan = Math.min(MAX_COL_SPAN, Math.trunc(val));
+          }
         }
       }
 
       const cellListTracker = new ListCounterTracker();
       const cellLines: string[] = [];
-      collectCellText(tcEl, styles, numbering, cellListTracker, ctx, cellLines);
+      collectCellText(tcEl, styles, numbering, cellListTracker, ctx, cellLines, depth + 1);
 
       cells.push({
         text: cellLines.join('\n'),
@@ -591,27 +627,31 @@ function parseTableElement(
   };
 }
 
-function collectTableRows(parent: Element): Element[] {
+function collectTableRows(parent: Element, depth = 0): Element[] {
+  if (depth > MAX_XML_DEPTH) return [];
   const rows: Element[] = [];
   for (const child of getDirectChildren(parent)) {
+    if (rows.length >= MAX_TABLE_ROWS) break;
     if (child.localName === 'tr') {
       rows.push(child);
     } else if (child.localName === 'sdt') {
       const content = findDirectChild(child, 'sdtContent');
-      if (content) rows.push(...collectTableRows(content));
+      if (content) rows.push(...collectTableRows(content, depth + 1));
     }
   }
   return rows;
 }
 
-function collectTableCells(parent: Element): Element[] {
+function collectTableCells(parent: Element, depth = 0): Element[] {
+  if (depth > MAX_XML_DEPTH) return [];
   const cells: Element[] = [];
   for (const child of getDirectChildren(parent)) {
+    if (cells.length >= MAX_TABLE_CELLS_PER_ROW) break;
     if (child.localName === 'tc') {
       cells.push(child);
     } else if (child.localName === 'sdt') {
       const content = findDirectChild(child, 'sdtContent');
-      if (content) cells.push(...collectTableCells(content));
+      if (content) cells.push(...collectTableCells(content, depth + 1));
     }
   }
   return cells;
@@ -623,8 +663,10 @@ function collectCellText(
   numbering: NumberingMap,
   listTracker: ListCounterTracker,
   ctx: TextWalkContext,
-  outLines: string[]
+  outLines: string[],
+  depth = 0
 ): void {
+  if (depth > MAX_XML_DEPTH) return;
   for (const child of getDirectChildren(parent)) {
     if (child.localName === 'p') {
       const para = parseParagraphElement(child, styles, numbering, listTracker, ctx);
@@ -634,14 +676,14 @@ function collectCellText(
       }
     } else if (child.localName === 'tbl') {
       // Nested table: render rows concisely as pipe-delimited lines
-      const nested = parseTableElement(child, 0, styles, numbering, ctx);
+      const nested = parseTableElement(child, 0, styles, numbering, ctx, depth + 1);
       for (const r of nested.rows) {
         outLines.push(r.cells.map((c) => c.text.replace(/\n+/g, ' ')).join(' | '));
       }
     } else if (child.localName === 'sdt') {
       const content = findDirectChild(child, 'sdtContent');
       if (content) {
-        collectCellText(content, styles, numbering, listTracker, ctx, outLines);
+        collectCellText(content, styles, numbering, listTracker, ctx, outLines, depth + 1);
       }
     }
   }
@@ -681,8 +723,10 @@ export function parseBlockContainerXml(
 
   let tableCount = 0;
 
-  const processContainer = (el: Element) => {
+  const processContainer = (el: Element, depth = 0) => {
+    if (depth > MAX_XML_DEPTH || blocks.length >= MAX_BLOCKS_PER_PART) return;
     for (const child of getDirectChildren(el)) {
+      if (blocks.length >= MAX_BLOCKS_PER_PART) break;
       if (child.localName === 'p') {
         const para = parseParagraphElement(child, styles, numbering, listTracker, ctx);
         if (para !== null && para.text.trim().length > 0) {
@@ -690,24 +734,25 @@ export function parseBlockContainerXml(
         }
       } else if (child.localName === 'tbl') {
         tableCount += 1;
-        const tbl = parseTableElement(child, tableCount, styles, numbering, ctx);
+        const tbl = parseTableElement(child, tableCount, styles, numbering, ctx, depth + 1);
         if (tbl.rows.length > 0) {
           blocks.push(tbl);
         }
       } else if (child.localName === 'sdt') {
         const content = findDirectChild(child, 'sdtContent');
-        if (content) processContainer(content);
+        if (content) processContainer(content, depth + 1);
       }
     }
   };
 
-  processContainer(container);
+  processContainer(container, 0);
 
   // Extract header & footer references only from body-level w:sectPr elements (avoiding textboxes/fallbacks)
   const headerRefs: Array<{ rId: string; type: string; sectionIndex: number }> = [];
   const footerRefs: Array<{ rId: string; type: string; sectionIndex: number }> = [];
   const sectPrs: Element[] = [];
-  const collectSectPrs = (el: Element) => {
+  const collectSectPrs = (el: Element, depth = 0) => {
+    if (depth > MAX_XML_DEPTH) return;
     for (const child of getDirectChildren(el)) {
       if (child.localName === 'sectPr') {
         sectPrs.push(child);
@@ -717,11 +762,11 @@ export function parseBlockContainerXml(
         if (pSectPr) sectPrs.push(pSectPr);
       } else if (child.localName === 'sdt') {
         const content = findDirectChild(child, 'sdtContent');
-        if (content) collectSectPrs(content);
+        if (content) collectSectPrs(content, depth + 1);
       }
     }
   };
-  collectSectPrs(container);
+  collectSectPrs(container, 0);
   sectPrs.forEach((sectPr, idx) => {
     for (const child of getDirectChildren(sectPr)) {
       if (child.localName === 'headerReference') {
@@ -752,10 +797,14 @@ export function parseRelationshipsXml(xml: string | undefined): Map<string, { ta
     const doc = parseXmlString(xml, 'word/_rels/document.xml.rels');
     const rels = Array.from(doc.getElementsByTagName('*')).filter((el) => el.localName === 'Relationship');
     for (const rel of rels) {
+      const targetMode = getAttr(rel, 'TargetMode');
+      if (targetMode && targetMode.toLowerCase() === 'external') {
+        continue;
+      }
       const id = getAttr(rel, 'Id');
       const target = getAttr(rel, 'Target');
       const type = getAttr(rel, 'Type') ?? '';
-      if (id && target) {
+      if (id && target && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target.trim())) {
         map.set(id, { target, type });
       }
     }

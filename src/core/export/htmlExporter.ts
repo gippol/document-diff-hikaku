@@ -8,6 +8,8 @@ import type {
 } from '../types';
 import { buildDisplayItems } from '../diff/diffEngine';
 
+const ALLOWED_CHANGE_TYPES = new Set(['equal', 'added', 'removed', 'modified']);
+
 function esc(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -15,6 +17,21 @@ function esc(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function safeChangeType(value: string): string {
+  return ALLOWED_CHANGE_TYPES.has(value) ? value : 'equal';
+}
+
+function safeDomId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function safePositiveInt(value: number | undefined, min: number, max: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const n = Math.trunc(value);
+  if (n < min) return undefined;
+  return Math.min(max, n);
 }
 
 function renderTokensHtml(tokens: InlineToken[] | undefined, fallbackText: string): string {
@@ -31,8 +48,9 @@ function renderTokensHtml(tokens: InlineToken[] | undefined, fallbackText: strin
 function renderLineMeta(info: TextLineInfo | undefined): string {
   if (!info) return '';
   const badges: string[] = [];
-  if (info.headingLevel) {
-    badges.push(`<span class="badge-h">H${info.headingLevel}</span>`);
+  const headingLevel = safePositiveInt(info.headingLevel, 1, 6);
+  if (headingLevel) {
+    badges.push(`<span class="badge-h">H${headingLevel}</span>`);
   }
   if (info.noteLabel) {
     badges.push(`<span class="badge-note">${esc(info.noteLabel)}</span>`);
@@ -62,31 +80,34 @@ function renderTableDiffHtml(tbl: DiffTableBlockRow): string {
 
   const rowsHtml = tbl.rows
     .map((row) => {
-      const rowCls = `trow-${row.changeType}`;
+      const rowType = safeChangeType(row.changeType);
+      const rowCls = `trow-${rowType}`;
       const marker =
-        row.changeType === 'added'
+        rowType === 'added'
           ? '+'
-          : row.changeType === 'removed'
+          : rowType === 'removed'
             ? '-'
-            : row.changeType === 'modified'
+            : rowType === 'modified'
               ? '~'
               : ' ';
       const cellsHtml = row.cells
         .map((cell) => {
-          const spanAttr = cell.colSpan && cell.colSpan > 1 ? ` colspan="${cell.colSpan}"` : '';
+          const cellType = safeChangeType(cell.changeType);
+          const spanVal = safePositiveInt(cell.colSpan, 2, 100);
+          const spanAttr = spanVal ? ` colspan="${spanVal}"` : '';
           let content = '';
-          if (cell.changeType === 'equal') {
+          if (cellType === 'equal') {
             content = esc(cell.newText ?? cell.oldText ?? '');
-          } else if (cell.changeType === 'added') {
+          } else if (cellType === 'added') {
             content = esc(cell.newText ?? '');
-          } else if (cell.changeType === 'removed') {
+          } else if (cellType === 'removed') {
             content = esc(cell.oldText ?? '');
           } else {
             const oldPart = `<div class="cell-old">- ${renderTokensHtml(cell.oldTokens, cell.oldText ?? '')}</div>`;
             const newPart = `<div class="cell-new">+ ${renderTokensHtml(cell.newTokens, cell.newText ?? '')}</div>`;
             content = oldPart + newPart;
           }
-          return `<td class="tcell tcell-${cell.changeType}"${spanAttr}>${content}</td>`;
+          return `<td class="tcell tcell-${cellType}"${spanAttr}>${content}</td>`;
         })
         .join('');
       return `<tr class="${rowCls}"><th class="trow-num">${marker}</th>${cellsHtml}</tr>`;
@@ -94,7 +115,7 @@ function renderTableDiffHtml(tbl: DiffTableBlockRow): string {
     .join('');
 
   return `
-    <div class="table-diff-box table-diff-${tbl.changeType}">
+    <div class="table-diff-box table-diff-${safeChangeType(tbl.changeType)}">
       <div class="table-diff-header">
         <strong>${esc(titleParts.join(' '))}</strong>
         <span class="table-diff-stats">${statBits.join(' ') || '変更なし'}</span>
@@ -258,6 +279,9 @@ export function exportDiffToHtml(
   initialMode: 'split' | 'unified' = 'split',
   initialTheme: 'light' | 'dark' = 'light'
 ): string {
+  const safeMode: 'split' | 'unified' = initialMode === 'unified' ? 'unified' : 'split';
+  const safeTheme: 'light' | 'dark' = initialTheme === 'dark' ? 'dark' : 'light';
+
   const modeLabel =
     result.options.trackChangesMode === 'current'
       ? '変更履歴を反映（現在の表示状態）'
@@ -269,16 +293,18 @@ export function exportDiffToHtml(
 
   const navItems = result.sections
     .map((sec) => {
+      const domId = safeDomId(sec.id);
       const badge =
         sec.status === 'unchanged'
           ? '<span class="pill pill-eq">変更なし</span>'
           : `<span class="stat-add">+${sec.additions}</span> <span class="stat-del">-${sec.deletions}</span>`;
-      return `<a href="#sec-${esc(sec.id)}" class="nav-link"><span>${esc(sec.title)}</span><span>${badge}</span></a>`;
+      return `<a href="#sec-${domId}" class="nav-link"><span>${esc(sec.title)}</span><span>${badge}</span></a>`;
     })
     .join('');
 
   const sectionCards = result.sections
     .map((sec) => {
+      const domId = safeDomId(sec.id);
       const statusBadge =
         sec.status === 'added'
           ? '<span class="pill pill-add">追加</span>'
@@ -292,7 +318,7 @@ export function exportDiffToHtml(
       const unifiedHtml = renderUnifiedSectionHtml(sec, result.options.contextLines);
 
       return `
-        <section class="card" id="sec-${esc(sec.id)}">
+        <section class="card" id="sec-${domId}">
           <div class="card-header">
             <div class="card-title">
               ${statusBadge}
@@ -311,36 +337,43 @@ export function exportDiffToHtml(
     .join('');
 
   return `<!doctype html>
-<html lang="ja" data-theme="${initialTheme}" data-view="${initialMode}">
+<html lang="ja" data-theme="${safeTheme}" data-view="${safeMode}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; script-src 'none'; base-uri 'none'; form-action 'none';" />
+<meta name="referrer" content="no-referrer" />
 <title>差分レポート: ${esc(result.oldDoc.fileName)} → ${esc(result.newDoc.fileName)}</title>
 <style>
-  :root[data-theme="light"] {
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; font-size: 13px; line-height: 1.65; }
+  .sr-toggle { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+  .report-root {
+    min-height: 100vh;
     --bg: #f3ede2; --surface: #faf6ee; --border: #c7bca8; --border-muted: #ddd4c3; --ink: #1b1815; --text: #1d1a16; --muted: #5e564b;
     --header-bg: #ece5d6; --hunk-bg: #e6e8ec; --hunk-text: #2a425d;
     --add-bg: #e7efe4; --add-ln: #d9e6d5; --add-tok: #bfd8ba; --add-text: #1f5433; --add-bar: #2d6a44;
     --del-bg: #f5e5e3; --del-ln: #ebd4d1; --del-tok: #e2bab4; --del-text: #8c2327; --del-bar: #9e2a2f;
     --empty-bg: #efe9dd; --mod-badge-bg: #f4ebd2; --mod-badge-text: #745113; --mod-border: #bfa365;
+    background: var(--bg); color: var(--text);
   }
-  :root[data-theme="dark"] {
+  #toggle-theme:checked ~ .report-root {
     --bg: #161412; --surface: #1e1b18; --border: #3d362e; --border-muted: #2d2822; --ink: #e8dfd1; --text: #e6dfd3; --muted: #a19686;
     --header-bg: #231f1b; --hunk-bg: #202833; --hunk-text: #95b4d4;
     --add-bg: #1b281e; --add-ln: #203224; --add-tok: #2e5237; --add-text: #7cc48e; --add-bar: #4f9a64;
     --del-bg: #2d1b1c; --del-ln: #392123; --del-tok: #662e31; --del-text: #e08387; --del-bar: #c45459;
     --empty-bg: #181613; --mod-badge-bg: #322918; --mod-badge-text: #d7b269; --mod-border: #6f5a30;
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.65; }
+  #toggle-view:not(:checked) ~ .report-root .view-unified { display: none; }
+  #toggle-view:checked ~ .report-root .view-split { display: none; }
   .topbar { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 3px double var(--ink); padding: 12px 22px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
   .files-title { font-family: Georgia, "Times New Roman", "Yu Mincho", "Hiragino Mincho ProN", serif; font-weight: 700; font-size: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink); }
   .file-chip { padding: 2px 8px; border-radius: 1px; border: 1px solid var(--border); background: var(--bg); font-family: "Courier New", ui-monospace, Menlo, monospace; font-size: 12px; font-weight: 600; }
   .meta-line { font-family: Georgia, "Yu Mincho", serif; font-size: 11.5px; color: var(--muted); margin-top: 3px; letter-spacing: 0.03em; }
   .controls { display: flex; gap: 8px; align-items: center; }
-  .btn { cursor: pointer; padding: 5px 12px; border-radius: 1px; border: 1px solid var(--ink); background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
+  .btn { cursor: pointer; display: inline-block; user-select: none; padding: 5px 12px; border-radius: 1px; border: 1px solid var(--ink); background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
   .btn:hover { background: var(--header-bg); }
-  .container { max-width: 1440px; margin: 18px auto; padding: 0 20px 44px; }
+  .container { max-width: 1440px; margin: 0 auto; padding: 18px 20px 44px; }
   .summary-nav { background: var(--surface); border: 1px solid var(--border); border-top: 2px solid var(--ink); padding: 10px 14px; margin-bottom: 18px; display: flex; flex-wrap: wrap; gap: 8px; }
   .nav-link { display: inline-flex; gap: 8px; align-items: center; padding: 4px 10px; border-radius: 1px; border: 1px solid var(--border); text-decoration: none; color: var(--text); font-family: Georgia, "Yu Mincho", serif; font-size: 12px; background: var(--bg); }
   .card { background: var(--surface); border: 1px solid var(--border); border-top: 2px solid var(--ink); margin-bottom: 20px; overflow: hidden; }
@@ -356,8 +389,6 @@ export function exportDiffToHtml(
   .pill-del { background: var(--del-bg); color: var(--del-text); border-color: var(--del-bar); }
   .pill-mod { background: var(--mod-badge-bg); color: var(--mod-badge-text); border-color: var(--mod-border); }
   .pill-eq { background: var(--bg); color: var(--muted); border-color: var(--border); }
-  :root[data-view="split"] .view-unified { display: none; }
-  :root[data-view="unified"] .view-split { display: none; }
   .diff-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
   .col-ln { width: 44px; }
   .col-sign { width: 22px; }
@@ -397,37 +428,31 @@ export function exportDiffToHtml(
 </style>
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <div class="files-title">
-        <span>document-diff-hikaku 差分レポート</span>
-        <span class="file-chip">${esc(result.oldDoc.fileName)}</span>
-        <span>→</span>
-        <span class="file-chip">${esc(result.newDoc.fileName)}</span>
-        <span class="stat-add">+${result.stats.additions}</span>
-        <span class="stat-del">-${result.stats.deletions}</span>
+  <input type="checkbox" id="toggle-theme" class="sr-toggle"${safeTheme === 'dark' ? ' checked' : ''} />
+  <input type="checkbox" id="toggle-view" class="sr-toggle"${safeMode === 'unified' ? ' checked' : ''} />
+  <div class="report-root">
+    <header class="topbar">
+      <div>
+        <div class="files-title">
+          <span>document-diff-hikaku 差分レポート</span>
+          <span class="file-chip">${esc(result.oldDoc.fileName)}</span>
+          <span>→</span>
+          <span class="file-chip">${esc(result.newDoc.fileName)}</span>
+          <span class="stat-add">+${result.stats.additions}</span>
+          <span class="stat-del">-${result.stats.deletions}</span>
+        </div>
+        <div class="meta-line">出力日時: ${esc(generatedDate)} / 変更履歴の扱い: ${esc(modeLabel)} / 変更セクション: ${result.stats.changedSections}/${result.stats.totalSections}</div>
       </div>
-      <div class="meta-line">出力日時: ${esc(generatedDate)} / 変更履歴の扱い: ${esc(modeLabel)} / 変更セクション: ${result.stats.changedSections}/${result.stats.totalSections}</div>
-    </div>
-    <div class="controls">
-      <button class="btn" onclick="toggleView()">表示切替 (Split / Unified)</button>
-      <button class="btn" onclick="toggleTheme()">テーマ切替 (Light / Dark)</button>
-    </div>
-  </header>
-  <main class="container">
-    <nav class="summary-nav">${navItems}</nav>
-    ${sectionCards}
-  </main>
-  <script>
-    function toggleView() {
-      const root = document.documentElement;
-      root.setAttribute('data-view', root.getAttribute('data-view') === 'split' ? 'unified' : 'split');
-    }
-    function toggleTheme() {
-      const root = document.documentElement;
-      root.setAttribute('data-theme', root.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
-    }
-  </script>
+      <div class="controls">
+        <label class="btn" for="toggle-view">表示切替 (Split / Unified)</label>
+        <label class="btn" for="toggle-theme">テーマ切替 (Light / Dark)</label>
+      </div>
+    </header>
+    <main class="container">
+      <nav class="summary-nav">${navItems}</nav>
+      ${sectionCards}
+    </main>
+  </div>
 </body>
 </html>`;
 }
