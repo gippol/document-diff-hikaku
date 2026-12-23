@@ -411,7 +411,7 @@ export const App: React.FC = () => {
 
           <div className="masthead-banner">
             <div className="brand">
-              <h1 className="brand-title">document-diff-hikaku</h1>
+              <h1 className="brand-title">ドキュメント比較</h1>
             </div>
 
             <div className="topbar-actions">
@@ -751,7 +751,7 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="app-footer">
-        document-diff-hikaku
+        ドキュメント比較
       </footer>
 
       <SettingsModal

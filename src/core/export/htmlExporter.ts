@@ -434,7 +434,7 @@ export function exportDiffToHtml(
     <header class="topbar">
       <div>
         <div class="files-title">
-          <span>document-diff-hikaku 差分レポート</span>
+          <span>ドキュメント比較 差分レポート</span>
           <span class="file-chip">${esc(result.oldDoc.fileName)}</span>
           <span>→</span>
           <span class="file-chip">${esc(result.newDoc.fileName)}</span>
