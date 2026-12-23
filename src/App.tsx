@@ -10,8 +10,16 @@ import {
   ArrowDown,
   AlertTriangle,
   History,
+  Settings,
 } from 'lucide-react';
-import { documentRegistry, MAX_INPUT_FILE_BYTES } from './core/registry';
+import {
+  assertFileSizeWithinLimit,
+  BYTES_PER_MB,
+  clampMaxInputFileMb,
+  DEFAULT_MAX_INPUT_FILE_MB,
+  documentRegistry,
+  FileSizeLimitError,
+} from './core/registry';
 import { registerBuiltInAdapters } from './core/parsers';
 import { diffDocuments } from './core/diff/diffEngine';
 import { exportDiffToHtml } from './core/export/htmlExporter';
@@ -24,9 +32,42 @@ import type {
 } from './core/types';
 import { DropZonePanel, type LoadedFileSlot } from './components/DropZonePanel';
 import { SectionDiffCard, getSectionIcon } from './components/SectionDiffCard';
+import { SettingsModal } from './components/SettingsModal';
 import { generateSampleDocxFiles } from './utils/sampleDocx';
 
 registerBuiltInAdapters();
+
+const STORAGE_KEY_MAX_FILE_SIZE_MB = 'document-diff-hikaku:maxFileSizeMb';
+
+interface ErrorState {
+  message: string;
+  isFileSizeLimit: boolean;
+}
+
+function toErrorState(err: unknown, fallback: string): ErrorState {
+  return {
+    message: err instanceof Error ? err.message : fallback,
+    isFileSizeLimit: err instanceof FileSizeLimitError,
+  };
+}
+
+function loadStoredMaxFileSizeMb(): number {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_MAX_FILE_SIZE_MB);
+    if (raw === null || raw.trim() === '') return DEFAULT_MAX_INPUT_FILE_MB;
+    return clampMaxInputFileMb(Number(raw));
+  } catch {
+    return DEFAULT_MAX_INPUT_FILE_MB;
+  }
+}
+
+function saveStoredMaxFileSizeMb(valueMb: number): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_MAX_FILE_SIZE_MB, String(valueMb));
+  } catch {
+    // Ignore storage errors (e.g., private browsing or restricted file:// origins)
+  }
+}
 
 function sanitizeDownloadBaseName(fileName: string): string {
   const withoutExt = fileName.replace(/\.[^.]+$/, '');
@@ -47,15 +88,10 @@ function escapeCssAttrValue(value: string): string {
   return value.replace(/["\\]/g, '\\$&');
 }
 
-function assertUploadFileSize(file: File): void {
-  if (file.size > MAX_INPUT_FILE_BYTES) {
-    const limitMb = Math.round(MAX_INPUT_FILE_BYTES / (1024 * 1024));
-    throw new Error(`"${file.name}" のファイルサイズが上限 (${limitMb} MB) を超えています。`);
-  }
-}
-
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [maxFileSizeMb, setMaxFileSizeMb] = useState<number>(() => loadStoredMaxFileSizeMb());
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [viewMode, setViewMode] = useState<'split' | 'unified'>('split');
   const [granularity, setGranularity] = useState<DiffGranularity>('word');
@@ -67,7 +103,7 @@ export const App: React.FC = () => {
 
   const [oldSlot, setOldSlot] = useState<LoadedFileSlot | null>(null);
   const [newSlot, setNewSlot] = useState<LoadedFileSlot | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ErrorState | null>(null);
   const [parsing, setParsing] = useState(false);
   const [activeChangeIdx, setActiveChangeIdx] = useState<number>(-1);
   const [pairVersion, setPairVersion] = useState(0);
@@ -76,6 +112,17 @@ export const App: React.FC = () => {
   const newSlotRef = useRef<LoadedFileSlot | null>(null);
   oldSlotRef.current = oldSlot;
   newSlotRef.current = newSlot;
+
+  const maxInputFileBytes = maxFileSizeMb * BYTES_PER_MB;
+  const maxInputFileBytesRef = useRef(maxInputFileBytes);
+  maxInputFileBytesRef.current = maxInputFileBytes;
+
+  const handleSaveMaxFileSizeMb = (nextMb: number) => {
+    const clamped = clampMaxInputFileMb(nextMb);
+    setMaxFileSizeMb(clamped);
+    saveStoredMaxFileSizeMb(clamped);
+    setErrorState((prev) => (prev?.isFileSizeLimit ? null : prev));
+  };
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -90,15 +137,21 @@ export const App: React.FC = () => {
     const reqId = ++requestIdRef.current;
     const reparse = async () => {
       setParsing(true);
-      setErrorMsg(null);
+      setErrorState(null);
       try {
-        const parseOpts = { trackChangesMode };
+        const currentLimit = maxInputFileBytesRef.current;
         const [oldDoc, newDoc] = await Promise.all([
           targetOld
-            ? documentRegistry.parseBuffer(targetOld.buffer, targetOld.name, parseOpts)
+            ? documentRegistry.parseBuffer(targetOld.buffer, targetOld.name, {
+                trackChangesMode,
+                maxInputFileBytes: Math.max(currentLimit, targetOld.buffer.byteLength),
+              })
             : undefined,
           targetNew
-            ? documentRegistry.parseBuffer(targetNew.buffer, targetNew.name, parseOpts)
+            ? documentRegistry.parseBuffer(targetNew.buffer, targetNew.name, {
+                trackChangesMode,
+                maxInputFileBytes: Math.max(currentLimit, targetNew.buffer.byteLength),
+              })
             : undefined,
         ]);
         if (requestIdRef.current !== reqId) return;
@@ -114,7 +167,7 @@ export const App: React.FC = () => {
         }
       } catch (err) {
         if (requestIdRef.current === reqId) {
-          setErrorMsg(err instanceof Error ? err.message : 'ファイルの解析に失敗しました。');
+          setErrorState(toErrorState(err, 'ファイルの解析に失敗しました。'));
         }
       } finally {
         if (requestIdRef.current === reqId) setParsing(false);
@@ -126,13 +179,15 @@ export const App: React.FC = () => {
 
   const loadSingleFile = async (file: File, side: 'old' | 'new') => {
     const reqId = ++requestIdRef.current;
-    setErrorMsg(null);
+    setErrorState(null);
     setParsing(true);
     try {
-      assertUploadFileSize(file);
+      documentRegistry.assertSupportedFileName(file.name);
+      assertFileSizeWithinLimit(file.size, file.name, maxInputFileBytes);
       const buffer = await file.arrayBuffer();
       const doc: NormalizedDocument = await documentRegistry.parseBuffer(buffer, file.name, {
         trackChangesMode,
+        maxInputFileBytes,
       });
       if (requestIdRef.current !== reqId) return;
       const slot: LoadedFileSlot = { name: file.name, buffer, doc };
@@ -142,7 +197,7 @@ export const App: React.FC = () => {
       setActiveChangeIdx(-1);
     } catch (err) {
       if (requestIdRef.current === reqId) {
-        setErrorMsg(err instanceof Error ? err.message : 'ファイルの読み込みに失敗しました。');
+        setErrorState(toErrorState(err, 'ファイルの読み込みに失敗しました。'));
       }
     } finally {
       if (requestIdRef.current === reqId) setParsing(false);
@@ -151,15 +206,23 @@ export const App: React.FC = () => {
 
   const loadBothFiles = async (oldFile: File, newFile: File) => {
     const reqId = ++requestIdRef.current;
-    setErrorMsg(null);
+    setErrorState(null);
     setParsing(true);
     try {
-      assertUploadFileSize(oldFile);
-      assertUploadFileSize(newFile);
+      documentRegistry.assertSupportedFileName(oldFile.name);
+      documentRegistry.assertSupportedFileName(newFile.name);
+      assertFileSizeWithinLimit(oldFile.size, oldFile.name, maxInputFileBytes);
+      assertFileSizeWithinLimit(newFile.size, newFile.name, maxInputFileBytes);
       const [oldBuf, newBuf] = await Promise.all([oldFile.arrayBuffer(), newFile.arrayBuffer()]);
       const [oldDoc, newDoc] = await Promise.all([
-        documentRegistry.parseBuffer(oldBuf, oldFile.name, { trackChangesMode }),
-        documentRegistry.parseBuffer(newBuf, newFile.name, { trackChangesMode }),
+        documentRegistry.parseBuffer(oldBuf, oldFile.name, {
+          trackChangesMode,
+          maxInputFileBytes,
+        }),
+        documentRegistry.parseBuffer(newBuf, newFile.name, {
+          trackChangesMode,
+          maxInputFileBytes,
+        }),
       ]);
       if (requestIdRef.current !== reqId) return;
       setOldSlot({ name: oldFile.name, buffer: oldBuf, doc: oldDoc });
@@ -168,7 +231,7 @@ export const App: React.FC = () => {
       setActiveChangeIdx(-1);
     } catch (err) {
       if (requestIdRef.current === reqId) {
-        setErrorMsg(err instanceof Error ? err.message : 'ファイルの読み込みに失敗しました。');
+        setErrorState(toErrorState(err, 'ファイルの読み込みに失敗しました。'));
       }
     } finally {
       if (requestIdRef.current === reqId) setParsing(false);
@@ -177,13 +240,19 @@ export const App: React.FC = () => {
 
   const handleLoadSample = async () => {
     const reqId = ++requestIdRef.current;
-    setErrorMsg(null);
+    setErrorState(null);
     setParsing(true);
     try {
       const { oldFile, newFile } = await generateSampleDocxFiles();
       const [oldDoc, newDoc] = await Promise.all([
-        documentRegistry.parseBuffer(oldFile.buffer, oldFile.name, { trackChangesMode }),
-        documentRegistry.parseBuffer(newFile.buffer, newFile.name, { trackChangesMode }),
+        documentRegistry.parseBuffer(oldFile.buffer, oldFile.name, {
+          trackChangesMode,
+          maxInputFileBytes,
+        }),
+        documentRegistry.parseBuffer(newFile.buffer, newFile.name, {
+          trackChangesMode,
+          maxInputFileBytes,
+        }),
       ]);
       if (requestIdRef.current !== reqId) return;
       setOldSlot({ name: oldFile.name, buffer: oldFile.buffer, doc: oldDoc });
@@ -192,7 +261,7 @@ export const App: React.FC = () => {
       setActiveChangeIdx(-1);
     } catch (err) {
       if (requestIdRef.current === reqId) {
-        setErrorMsg(err instanceof Error ? err.message : 'サンプルの生成に失敗しました。');
+        setErrorState(toErrorState(err, 'サンプルの生成に失敗しました。'));
       }
     } finally {
       if (requestIdRef.current === reqId) setParsing(false);
@@ -379,6 +448,16 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn"
+                onClick={() => setSettingsOpen(true)}
+                title="設定を開く"
+              >
+                <Settings size={14} />
+                設定
+              </button>
+
+              <button
+                type="button"
+                className="btn"
                 onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
                 title="テーマ切替"
               >
@@ -395,6 +474,7 @@ export const App: React.FC = () => {
           oldSlot={oldSlot}
           newSlot={newSlot}
           supportedExtensions={documentRegistry.getSupportedExtensions()}
+          maxFileSizeMb={maxFileSizeMb}
           onSelectOld={(f) => loadSingleFile(f, 'old')}
           onSelectNew={(f) => loadSingleFile(f, 'new')}
           onSelectBoth={loadBothFiles}
@@ -408,12 +488,25 @@ export const App: React.FC = () => {
             setActiveChangeIdx(-1);
           }}
           onLoadSample={handleLoadSample}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        {errorMsg && (
+        {errorState && (
           <div className="banner banner-error" role="alert">
             <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>{errorMsg}</div>
+            <div className="banner-error-body">
+              <span>{errorState.message}</span>
+              {errorState.isFileSizeLimit && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Settings size={12} />
+                  設定を開く
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -660,6 +753,13 @@ export const App: React.FC = () => {
       <footer className="app-footer">
         document-diff-hikaku
       </footer>
+
+      <SettingsModal
+        open={settingsOpen}
+        maxFileSizeMb={maxFileSizeMb}
+        onSave={handleSaveMaxFileSizeMb}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 };

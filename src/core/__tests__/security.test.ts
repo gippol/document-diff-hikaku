@@ -10,7 +10,20 @@ import { MAX_COL_SPAN } from '../parsers/docx/docxXml';
 import { diffDocuments } from '../diff/diffEngine';
 import { computeInlineDiff } from '../diff/inlineDiff';
 import { exportDiffToHtml } from '../export/htmlExporter';
-import { documentRegistry, MAX_INPUT_FILE_BYTES } from '../registry';
+import {
+  assertFileSizeWithinLimit,
+  BYTES_PER_MB,
+  clampMaxInputFileMb,
+  DEFAULT_MAX_INPUT_FILE_MB,
+  documentRegistry,
+  FileSizeLimitError,
+  MAX_ALLOWED_INPUT_FILE_BYTES,
+  MAX_ALLOWED_INPUT_FILE_MB,
+  MAX_INPUT_FILE_BYTES,
+  MIN_INPUT_FILE_BYTES,
+  MIN_INPUT_FILE_MB,
+  resolveMaxInputFileBytes,
+} from '../registry';
 import { registerBuiltInAdapters } from '../parsers';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -75,7 +88,67 @@ describe('Security Hardening Tests', () => {
     const fakeLargeBuffer = { byteLength: MAX_INPUT_FILE_BYTES + 1 } as ArrayBuffer;
     await expect(
       documentRegistry.parseBuffer(fakeLargeBuffer, 'huge.docx', { trackChangesMode: 'current' })
-    ).rejects.toThrow('ファイルサイズが上限');
+    ).rejects.toThrow('ファイルサイズが上限 (50 MB)');
+  });
+
+  it('supports custom maxInputFileBytes while clamping out-of-range and invalid values', async () => {
+    // Clamp helper boundary checks
+    expect(clampMaxInputFileMb(NaN)).toBe(DEFAULT_MAX_INPUT_FILE_MB);
+    expect(clampMaxInputFileMb(0)).toBe(DEFAULT_MAX_INPUT_FILE_MB);
+    expect(clampMaxInputFileMb(-20)).toBe(DEFAULT_MAX_INPUT_FILE_MB);
+    expect(clampMaxInputFileMb(Infinity)).toBe(DEFAULT_MAX_INPUT_FILE_MB);
+    expect(clampMaxInputFileMb(0.4)).toBe(MIN_INPUT_FILE_MB);
+    expect(clampMaxInputFileMb(200)).toBe(200);
+    expect(clampMaxInputFileMb(9999)).toBe(MAX_ALLOWED_INPUT_FILE_MB);
+
+    // Byte resolver boundary checks
+    expect(resolveMaxInputFileBytes(undefined)).toBe(MAX_INPUT_FILE_BYTES);
+    expect(resolveMaxInputFileBytes(NaN)).toBe(MAX_INPUT_FILE_BYTES);
+    expect(resolveMaxInputFileBytes(-1)).toBe(MAX_INPUT_FILE_BYTES);
+    expect(resolveMaxInputFileBytes(100)).toBe(MIN_INPUT_FILE_BYTES);
+    expect(resolveMaxInputFileBytes(MAX_ALLOWED_INPUT_FILE_BYTES * 4)).toBe(
+      MAX_ALLOWED_INPUT_FILE_BYTES
+    );
+
+    // Raising the limit allows buffers larger than the default 50 MB to pass the size check
+    const sixtyMb = 60 * BYTES_PER_MB;
+    expect(() => assertFileSizeWithinLimit(sixtyMb, 'big.docx', 100 * BYTES_PER_MB)).not.toThrow();
+
+    // Lowering the limit rejects buffers above the configured cap with FileSizeLimitError
+    const twoMbBuffer = { byteLength: 2 * BYTES_PER_MB } as ArrayBuffer;
+    let caughtError: unknown;
+    try {
+      await documentRegistry.parseBuffer(twoMbBuffer, 'medium.docx', {
+        trackChangesMode: 'current',
+        maxInputFileBytes: 1 * BYTES_PER_MB,
+      });
+    } catch (err) {
+      caughtError = err;
+    }
+    expect(caughtError).toBeInstanceOf(FileSizeLimitError);
+    if (caughtError instanceof FileSizeLimitError) {
+      expect(caughtError.message).toContain('ファイルサイズが上限 (1 MB)');
+      expect(caughtError.fileName).toBe('medium.docx');
+      expect(caughtError.fileSizeBytes).toBe(2 * BYTES_PER_MB);
+      expect(caughtError.limitBytes).toBe(1 * BYTES_PER_MB);
+    }
+
+    // Unsupported format error takes precedence over file size limit error
+    await expect(
+      documentRegistry.parseBuffer(twoMbBuffer, 'large.pdf', {
+        trackChangesMode: 'current',
+        maxInputFileBytes: 1 * BYTES_PER_MB,
+      })
+    ).rejects.toThrow('未対応のファイル形式です');
+
+    // Hard ceiling still applies even if caller requests an excessive limit
+    const overCeilingBuffer = { byteLength: MAX_ALLOWED_INPUT_FILE_BYTES + 1 } as ArrayBuffer;
+    await expect(
+      documentRegistry.parseBuffer(overCeilingBuffer, 'giant.docx', {
+        trackChangesMode: 'current',
+        maxInputFileBytes: MAX_ALLOWED_INPUT_FILE_BYTES * 2,
+      })
+    ).rejects.toThrow(`ファイルサイズが上限 (${MAX_ALLOWED_INPUT_FILE_MB} MB)`);
   });
 
   it('blocks path traversal and external targets in OOXML relationships', async () => {

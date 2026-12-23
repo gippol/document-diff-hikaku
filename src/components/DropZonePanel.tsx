@@ -12,6 +12,7 @@ interface DropZonePanelProps {
   oldSlot: LoadedFileSlot | null;
   newSlot: LoadedFileSlot | null;
   supportedExtensions: string[];
+  maxFileSizeMb: number;
   onSelectOld: (file: File) => void;
   onSelectNew: (file: File) => void;
   onSelectBoth: (oldFile: File, newFile: File) => void;
@@ -19,6 +20,7 @@ interface DropZonePanelProps {
   onClearOld: () => void;
   onClearNew: () => void;
   onLoadSample: () => void;
+  onOpenSettings: () => void;
 }
 
 function formatSize(bytes: number): string {
@@ -31,6 +33,7 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
   oldSlot,
   newSlot,
   supportedExtensions,
+  maxFileSizeMb,
   onSelectOld,
   onSelectNew,
   onSelectBoth,
@@ -38,6 +41,7 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
   onClearOld,
   onClearNew,
   onLoadSample,
+  onOpenSettings,
 }) => {
   const [draggingSlot, setDraggingSlot] = useState<'old' | 'new' | null>(null);
   const oldInputRef = useRef<HTMLInputElement>(null);
@@ -192,7 +196,18 @@ export const DropZonePanel: React.FC<DropZonePanelProps> = ({
       </div>
 
       <div className="dropzone-footer">
-        <span style={{ fontSize: 11.5 }}>2ファイル同時ドロップ可</span>
+        <div className="dropzone-footer-meta">
+          <span>2ファイル同時ドロップ可</span>
+          <span aria-hidden="true">·</span>
+          <span>上限 {maxFileSizeMb} MB</span>
+          <button
+            type="button"
+            className="link-button"
+            onClick={onOpenSettings}
+          >
+            変更
+          </button>
+        </div>
         <button type="button" className="btn btn-sm" onClick={onLoadSample}>
           <Sparkles size={13} />
           サンプルで試す

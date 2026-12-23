@@ -6,6 +6,7 @@ export type DiffGranularity = 'word' | 'char';
 
 export interface ParseOptions {
   trackChangesMode: TrackChangesMode;
+  maxInputFileBytes?: number;
 }
 
 export interface DiffOptions {
